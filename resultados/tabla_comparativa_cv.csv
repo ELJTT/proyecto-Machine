@@ -1,0 +1,11 @@
+Modelo,PR_AUC_Media,PR_AUC_Std
+RegLog L2 [A: balanced],0.7804,0.0041
+RegLog L2 [B: SMOTE-NC],0.7803,0.0043
+Random Forest [A: balanced],0.7755,0.0064
+Random Forest [B: SMOTE-NC],0.7745,0.0061
+KNN [A: solo umbral],0.7247,0.0064
+KNN [B: SMOTE-NC],0.7187,0.0092
+GaussianNB [B: SMOTE-NC],0.6726,0.012
+GaussianNB [A: priors 0.5],0.67,0.0117
+Dummy (estratificado),0.4563,0.0027
+Dummy (clase mayoritaria),0.4523,0.0001

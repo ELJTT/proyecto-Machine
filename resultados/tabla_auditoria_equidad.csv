@@ -1,0 +1,29 @@
+Atributo,Subgrupo,Total_Matriculas,En_Riesgo_Y1,Recall
+gender,F,3492,1265,0.7391
+gender,M,4291,1630,0.8485
+disability,N,7101,2560,0.7918
+disability,Y,682,335,0.8687
+imd_band,0-10%,687,311,0.8264
+imd_band,10-20,781,342,0.8129
+imd_band,20-30%,823,350,0.82
+imd_band,30-40%,828,311,0.8006
+imd_band,40-50%,795,303,0.7987
+imd_band,50-60%,778,290,0.7862
+imd_band,60-70%,755,263,0.7795
+imd_band,70-80%,730,254,0.7717
+imd_band,80-90%,679,214,0.8318
+imd_band,90-100%,623,178,0.7809
+imd_band,Faltante,304,79,0.7468
+region,East Anglian Region,724,251,0.7928
+region,East Midlands Region,527,181,0.8177
+region,Ireland,367,130,0.7615
+region,London Region,675,260,0.8077
+region,North Region,439,143,0.7343
+region,North Western Region,622,260,0.8462
+region,Scotland,1101,450,0.7667
+region,South East Region,498,165,0.8
+region,South Region,713,231,0.8139
+region,South West Region,578,214,0.8364
+region,Wales,586,259,0.8147
+region,West Midlands Region,526,202,0.8168
+region,Yorkshire Region,427,149,0.7852
