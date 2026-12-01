@@ -1,0 +1,9 @@
+# Instalar con: pip install -r requirements.txt
+# Versiones con las que se verificaron los resultados: ver README (sección Reproducibilidad).
+numpy>=1.24
+pandas>=2.0
+scikit-learn>=1.4
+imbalanced-learn>=0.12
+matplotlib>=3.7
+joblib>=1.3
+requests>=2.28

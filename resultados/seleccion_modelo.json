@@ -1,0 +1,82 @@
+{
+  "ganador": "RegLog L2 [A: balanced]",
+  "parametros": {
+    "RegLog L2 [A: balanced]": {
+      "clf__C": 0.1
+    },
+    "GaussianNB [A: priors 0.5]": {
+      "clf__var_smoothing": 1e-05
+    },
+    "KNN [A: solo umbral]": {
+      "clf__metric": "euclidean",
+      "clf__n_neighbors": 15
+    },
+    "Random Forest [A: balanced]": {
+      "clf__max_depth": 10,
+      "clf__n_estimators": 200
+    },
+    "RegLog L2 [B: SMOTE-NC]": {
+      "clf__C": 0.1
+    },
+    "GaussianNB [B: SMOTE-NC]": {
+      "clf__var_smoothing": 1e-05
+    },
+    "KNN [B: SMOTE-NC]": {
+      "clf__metric": "manhattan",
+      "clf__n_neighbors": 15
+    },
+    "Random Forest [B: SMOTE-NC]": {
+      "clf__max_depth": 10,
+      "clf__n_estimators": 200
+    }
+  },
+  "ap_cv": {
+    "RegLog L2 [A: balanced]": {
+      "media": 0.7804300571777156,
+      "std": 0.0041467627578981574
+    },
+    "GaussianNB [A: priors 0.5]": {
+      "media": 0.6700244958047415,
+      "std": 0.011693129176761527
+    },
+    "KNN [A: solo umbral]": {
+      "media": 0.7246617314449346,
+      "std": 0.006386765421067537
+    },
+    "Random Forest [A: balanced]": {
+      "media": 0.7754565875126295,
+      "std": 0.006352569523150932
+    },
+    "RegLog L2 [B: SMOTE-NC]": {
+      "media": 0.7803181805105676,
+      "std": 0.004339848108645954
+    },
+    "GaussianNB [B: SMOTE-NC]": {
+      "media": 0.6726014445348382,
+      "std": 0.011956889438387268
+    },
+    "KNN [B: SMOTE-NC]": {
+      "media": 0.7186769241826543,
+      "std": 0.009156087687020335
+    },
+    "Random Forest [B: SMOTE-NC]": {
+      "media": 0.774450273306533,
+      "std": 0.006128529869831803
+    }
+  },
+  "umbrales": {
+    "2:1": 0.39499999999999996,
+    "3:1": 0.3,
+    "4:1": 0.235
+  },
+  "costos_oof": {
+    "2:1": 7164.0,
+    "3:1": 8274.0,
+    "4:1": 8987.0
+  },
+  "oof_ganador": {
+    "ap": 0.7802730059989365,
+    "roc_auc": 0.7931789346716843,
+    "prevalencia": 0.452317880794702
+  }
+}

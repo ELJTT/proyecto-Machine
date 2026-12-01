@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Archivos grandes de OULAD (los descarga 01_preparar_datos.py; superan el límite de GitHub)
+data/raw/studentVle.csv
+*.zip
