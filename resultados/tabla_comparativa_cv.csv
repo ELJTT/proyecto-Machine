@@ -1,11 +1,11 @@
-Modelo,PR_AUC_Media,PR_AUC_Std
-RegLog L2 [A: balanced],0.7804,0.0041
-RegLog L2 [B: SMOTE-NC],0.7803,0.0043
-Random Forest [A: balanced],0.7755,0.0064
-Random Forest [B: SMOTE-NC],0.7745,0.0061
-KNN [A: solo umbral],0.7247,0.0064
-KNN [B: SMOTE-NC],0.7187,0.0092
-GaussianNB [B: SMOTE-NC],0.6726,0.012
-GaussianNB [A: priors 0.5],0.67,0.0117
-Dummy (estratificado),0.4563,0.0027
-Dummy (clase mayoritaria),0.4523,0.0001
+Modelo,AP_CV_Media,AP_CV_Std,Mejores_parametros
+RegLog L2 [A: balanced],0.7804,0.0041,{'clf__C': 0.1}
+RegLog L2 [B: SMOTE-NC],0.7803,0.0043,{'clf__C': 0.1}
+Random Forest [A: balanced],0.7755,0.0064,"{'clf__max_depth': 10, 'clf__n_estimators': 200}"
+Random Forest [B: SMOTE-NC],0.7745,0.0061,"{'clf__max_depth': 10, 'clf__n_estimators': 200}"
+KNN [A: solo umbral],0.7247,0.0064,"{'clf__metric': 'euclidean', 'clf__n_neighbors': 15}"
+KNN [B: SMOTE-NC],0.7187,0.0092,"{'clf__metric': 'manhattan', 'clf__n_neighbors': 15}"
+GaussianNB [B: SMOTE-NC],0.6726,0.012,{'clf__var_smoothing': 1e-05}
+GaussianNB [A: priors 0.5],0.67,0.0117,{'clf__var_smoothing': 1e-05}
+Dummy (estratificado),0.4563,0.0027,{}
+Dummy (clase mayoritaria),0.4523,0.0001,{}

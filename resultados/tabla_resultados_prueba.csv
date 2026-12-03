@@ -1,0 +1,19 @@
+Metrica,Valor,IC95_inf,IC95_sup,Nota
+AP (precisión promedio) en prueba,0.6719,0.6551,0.6894,criterio de éxito: mayor que la prevalencia
+AP de un modelo sin información = prevalencia en prueba,0.372,,,
+AP fuera de pliegue en entrenamiento,0.7803,,,prevalencia en entrenamiento: 0.452
+ROC-AUC en prueba,0.7536,,,no depende de la prevalencia
+ROC-AUC fuera de pliegue en entrenamiento,0.7932,,,
+"Umbral t* (relación 3:1, elegido en entrenamiento)",0.3,,,
+TP,2318.0,,,
+FP,2250.0,,,
+TN,2638.0,,,
+FN,577.0,,,
+Precisión,0.5074,,,
+Recall,0.8007,0.7862,0.815,
+F1,0.6212,,,
+Costo 3·FN + FP del modelo,3981.0,3840.0,4114.05,criterio de éxito: menor que ambas políticas triviales
+Costo de intervenir a todos (FP = negativos),4888.0,,,
+Costo de no intervenir a nadie (3 · positivos),8685.0,,,
+Diagnóstico: umbral de menor costo mirando la prueba,0.295,,,solo para discutir el cambio de prevalencia; no se usa para elegir
+Diagnóstico: costo con ese umbral,3978.0,,,

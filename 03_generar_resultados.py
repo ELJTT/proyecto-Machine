@@ -1,15 +1,23 @@
-from pathlib import Path
+"""Paso 3: evaluación única en la prueba (2014J), tablas y figuras.
+
+Lee la selección de 02 (resultados/seleccion_modelo.json): modelo ganador, hiperparámetros
+y umbrales elegidos SOLO con entrenamiento. Reajusta el ganador con todo el entrenamiento,
+lo evalúa una vez en la prueba y genera:
+  resultados/tabla_resultados_prueba.csv   métricas en prueba con intervalos bootstrap
+  resultados/tabla_sensibilidad_costos.csv  relaciones de costo 2:1, 3:1 y 4:1
+  resultados/tabla_auditoria_equidad.csv    recall, precisión y tasa de falsas alarmas por subgrupo
+  resultados/tabla_coeficientes_reglog.csv  coeficientes (si el ganador es una regresión logística)
+  figuras/01-04 y models/ganador_dia35.joblib
+
+Uso (desde la raíz del repositorio):  python 03_generar_resultados.py
+"""
 import joblib
+import matplotlib
+
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from imblearn.over_sampling import SMOTENC
-from imblearn.pipeline import Pipeline as ImbPipeline
-from sklearn.base import clone
-from sklearn.compose import ColumnTransformer
-from sklearn.dummy import DummyClassifier
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     average_precision_score,
     confusion_matrix,
@@ -17,328 +25,228 @@ from sklearn.metrics import (
     precision_recall_curve,
     precision_score,
     recall_score,
+    roc_auc_score,
 )
-from sklearn.model_selection import StratifiedGroupKFold, cross_val_predict, cross_val_score
-from sklearn.naive_bayes import GaussianNB
-from sklearn.neighbors import KNeighborsClassifier
-from sklearn.pipeline import Pipeline as SklearnPipeline
-from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
 
-PROCESSED_DIR = Path("data/processed")
-OUT_TABLES = Path("resultados")
-OUT_FIGS = Path("figuras")
-OUT_MODELS = Path("models")
+from comun import (
+    AUDIT_COLS,
+    CAT_COLS,
+    EXPERIMENTOS,
+    NUM_COLS,
+    OUT_FIGS,
+    OUT_MODELS,
+    OUT_TABLES,
+    RANDOM_STATE,
+    RELACIONES_SENSIBILIDAD,
+    UMBRALES,
+    cargar_datos,
+    construir,
+    costo,
+    leer_seleccion,
+    optimizar_umbral,
+)
 
-for folder in (OUT_TABLES, OUT_FIGS, OUT_MODELS):
-    folder.mkdir(parents=True, exist_ok=True)
-
-RANDOM_STATE = 42
-
-NUM_COLS = [
-    "clics_previos",
-    "clics_curso",
-    "clics_forumng",
-    "clics_oucontent",
-    "clics_homepage",
-    "clics_subpage",
-    "clics_resource",
-    "dias_activos",
-    "V",
-    "S",
-    "B",
-    "nota",
-    "retraso",
-    "studied_credits",
-    "num_of_prev_attempts",
-]
-CAT_COLS = ["age_band", "highest_education", "code_module"]
-SENSITIVE_COLS = ["gender", "disability", "imd_band", "region"]
+N_BOOTSTRAP = 1000
 
 
-def build_pipeline_A(estimator, scale_num: bool):
-    num_transformer = StandardScaler() if scale_num else "passthrough"
-    preprocessor = ColumnTransformer(
-        transformers=[
-            ("num", num_transformer, NUM_COLS),
-            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), CAT_COLS),
-        ]
-    )
-    return SklearnPipeline([("prep", preprocessor), ("clf", estimator)])
+def familia(nombre):
+    return nombre.split(" [")[0]
 
 
-def build_pipeline_B_smotenc(estimator, scale_num: bool):
-    num_indices = list(range(len(NUM_COLS)))
-    cat_indices = list(range(len(NUM_COLS), len(NUM_COLS) + len(CAT_COLS)))
-    num_transformer = StandardScaler() if scale_num else "passthrough"
-
-    pre_smote = ColumnTransformer(
-        transformers=[
-            ("num", num_transformer, NUM_COLS),
-            ("cat", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1), CAT_COLS),
-        ]
-    )
-    post_smote = ColumnTransformer(
-        transformers=[
-            ("num", "passthrough", num_indices),
-            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), cat_indices),
-        ]
-    )
-    return ImbPipeline(
-        [
-            ("pre_smote", pre_smote),
-            ("smote", SMOTENC(categorical_features=cat_indices, random_state=RANDOM_STATE)),
-            ("post_smote", post_smote),
-            ("clf", estimator),
-        ]
-    )
+def wilson(aciertos, n, z=1.96):
+    """Intervalo de Wilson al 95 % para una proporción (aquí, el recall de un subgrupo)."""
+    if n == 0:
+        return np.nan, np.nan
+    p = aciertos / n
+    centro = (p + z**2 / (2 * n)) / (1 + z**2 / n)
+    radio = z * np.sqrt(p * (1 - p) / n + z**2 / (4 * n**2)) / (1 + z**2 / n)
+    return centro - radio, centro + radio
 
 
-def optimizar_umbral(y_true, y_prob, costo_fn=3.0, costo_fp=1.0):
-    umbrales = np.linspace(0.05, 0.95, 181)
-    mejor_t = 0.5
-    menor_costo = np.inf
-    for t in umbrales:
-        y_pred = (y_prob >= t).astype(int)
-        _, fp, fn, _ = confusion_matrix(y_true, y_pred).ravel()
-        costo = costo_fn * fn + costo_fp * fp
-        if costo < menor_costo:
-            menor_costo = costo
-            mejor_t = t
-    return mejor_t, menor_costo
+def indices_por_estudiante(ids):
+    """Filas de cada estudiante, para remuestrear estudiantes (un estudiante puede tener varias matrículas)."""
+    s = pd.Series(np.arange(len(ids))).groupby(np.asarray(ids)).apply(np.array)
+    return list(s.values)
+
+
+def bootstrap(y, prob, pred, grupos, n=N_BOOTSTRAP):
+    rng = np.random.default_rng(RANDOM_STATE)
+    ap, rec, cos = [], [], []
+    for _ in range(n):
+        elegidos = rng.integers(0, len(grupos), len(grupos))
+        i = np.concatenate([grupos[k] for k in elegidos])
+        ap.append(average_precision_score(y[i], prob[i]))
+        rec.append(recall_score(y[i], pred[i]))
+        cos.append(costo(y[i], pred[i]))
+    ic = lambda v: np.percentile(v, [2.5, 97.5])
+    return {"AP": ic(ap), "Recall": ic(rec), "Costo": ic(cos)}
+
+
+def nombres_variables(modelo, nombre):
+    """Nombres de las columnas que recibe el clasificador, para las estrategias A y B."""
+    if EXPERIMENTOS[nombre][0] == "A":
+        return [f.replace("num__", "").replace("cat__", "") for f in modelo.named_steps["prep"].get_feature_names_out()]
+    ordinal = modelo.named_steps["pre_smote"].named_transformers_["cat"]
+    onehot = modelo.named_steps["post_smote"].named_transformers_["cat"]
+    nombres = list(NUM_COLS)
+    for j, col in enumerate(CAT_COLS):
+        for codigo in onehot.categories_[j]:
+            nombres.append(f"{col}_{ordinal.categories_[j][int(codigo)] if codigo >= 0 else 'desconocida'}")
+    return nombres
 
 
 def main():
-    train_df = pd.read_csv(PROCESSED_DIR / "train_dia35.csv")
-    test_df = pd.read_csv(PROCESSED_DIR / "test_dia35.csv")
+    for carpeta in (OUT_TABLES, OUT_FIGS, OUT_MODELS):
+        carpeta.mkdir(parents=True, exist_ok=True)
 
-    X_train = train_df[NUM_COLS + CAT_COLS]
-    y_train = train_df["y"].values
-    groups_train = train_df["id_student"].values
+    sel = leer_seleccion()
+    ganador, params = sel["ganador"], sel["parametros"]
+    t_star = sel["umbrales"]["3:1"]
+    train_df, test_df, X_train, y_train, _, X_test, y_test = cargar_datos()
+    print(f"Ganador (elegido en 02 con entrenamiento): {ganador} {params[ganador]} | t* = {t_star:.3f}")
 
-    X_test = test_df[NUM_COLS + CAT_COLS]
-    y_test = test_df["y"].values
+    # 1. Reajustar el ganador con todo el entrenamiento y guardarlo
+    modelo = construir(ganador, params[ganador]).fit(X_train, y_train)
+    joblib.dump({"nombre": ganador, "parametros": params[ganador], "modelo": modelo, "umbral_optimo": t_star},
+                OUT_MODELS / "ganador_dia35.joblib")
+    print(f"Guardado {OUT_MODELS / 'ganador_dia35.joblib'}")
 
-    cv = StratifiedGroupKFold(n_splits=5)
-
-    # 1. Tabla resumen de CV (Media ± Desv. Est.) con los mejores hiperparámetros
-    modelos_eval = [
-        ("Dummy (clase mayoritaria)", DummyClassifier(strategy="most_frequent")),
-        ("Dummy (estratificado)", DummyClassifier(strategy="stratified", random_state=RANDOM_STATE)),
-        (
-            "RegLog L2 [A: balanced]",
-            build_pipeline_A(LogisticRegression(C=0.1, class_weight="balanced", max_iter=1000, random_state=RANDOM_STATE), True),
-        ),
-        (
-            "RegLog L2 [B: SMOTE-NC]",
-            build_pipeline_B_smotenc(LogisticRegression(C=0.1, max_iter=1000, random_state=RANDOM_STATE), True),
-        ),
-        (
-            "Random Forest [A: balanced]",
-            build_pipeline_A(RandomForestClassifier(n_estimators=200, max_depth=10, class_weight="balanced", random_state=RANDOM_STATE, n_jobs=-1), False),
-        ),
-        (
-            "Random Forest [B: SMOTE-NC]",
-            build_pipeline_B_smotenc(RandomForestClassifier(n_estimators=200, max_depth=10, random_state=RANDOM_STATE, n_jobs=-1), False),
-        ),
-        (
-            "KNN [A: solo umbral]",
-            build_pipeline_A(KNeighborsClassifier(n_neighbors=15, metric="euclidean"), True),
-        ),
-        (
-            "KNN [B: SMOTE-NC]",
-            build_pipeline_B_smotenc(KNeighborsClassifier(n_neighbors=15, metric="manhattan"), True),
-        ),
-        (
-            "GaussianNB [A: priors 0.5]",
-            build_pipeline_A(GaussianNB(priors=[0.5, 0.5], var_smoothing=1e-5), False),
-        ),
-        (
-            "GaussianNB [B: SMOTE-NC]",
-            build_pipeline_B_smotenc(GaussianNB(var_smoothing=1e-5), False),
-        ),
+    # 2. Evaluación única en la prueba
+    prob = modelo.predict_proba(X_test)[:, 1]
+    pred = (prob >= t_star).astype(int)
+    tn, fp, fn, tp = confusion_matrix(y_test, pred).ravel()
+    costo_todos, costo_nadie = int((y_test == 0).sum()), int(3 * y_test.sum())
+    ic = bootstrap(y_test, prob, pred, indices_por_estudiante(test_df["id_student"].values))
+    t_diag, c_diag = optimizar_umbral(y_test, prob)  # solo diagnóstico: NUNCA para elegir
+    oof = sel["oof_ganador"]
+    filas = [
+        ("AP (precisión promedio) en prueba", average_precision_score(y_test, prob), *ic["AP"], "criterio de éxito: mayor que la prevalencia"),
+        ("AP de un modelo sin información = prevalencia en prueba", y_test.mean(), np.nan, np.nan, ""),
+        ("AP fuera de pliegue en entrenamiento", oof["ap"], np.nan, np.nan, f"prevalencia en entrenamiento: {oof['prevalencia']:.3f}"),
+        ("ROC-AUC en prueba", roc_auc_score(y_test, prob), np.nan, np.nan, "no depende de la prevalencia"),
+        ("ROC-AUC fuera de pliegue en entrenamiento", oof["roc_auc"], np.nan, np.nan, ""),
+        ("Umbral t* (relación 3:1, elegido en entrenamiento)", t_star, np.nan, np.nan, ""),
+        ("TP", tp, np.nan, np.nan, ""), ("FP", fp, np.nan, np.nan, ""),
+        ("TN", tn, np.nan, np.nan, ""), ("FN", fn, np.nan, np.nan, ""),
+        ("Precisión", precision_score(y_test, pred), np.nan, np.nan, ""),
+        ("Recall", recall_score(y_test, pred), *ic["Recall"], ""),
+        ("F1", f1_score(y_test, pred), np.nan, np.nan, ""),
+        ("Costo 3·FN + FP del modelo", costo(y_test, pred), *ic["Costo"], "criterio de éxito: menor que ambas políticas triviales"),
+        ("Costo de intervenir a todos (FP = negativos)", costo_todos, np.nan, np.nan, ""),
+        ("Costo de no intervenir a nadie (3 · positivos)", costo_nadie, np.nan, np.nan, ""),
+        ("Diagnóstico: umbral de menor costo mirando la prueba", t_diag, np.nan, np.nan, "solo para discutir el cambio de prevalencia; no se usa para elegir"),
+        ("Diagnóstico: costo con ese umbral", c_diag, np.nan, np.nan, ""),
     ]
+    res = pd.DataFrame(filas, columns=["Metrica", "Valor", "IC95_inf", "IC95_sup", "Nota"])
+    res[["Valor", "IC95_inf", "IC95_sup"]] = res[["Valor", "IC95_inf", "IC95_sup"]].round(4)
+    res.to_csv(OUT_TABLES / "tabla_resultados_prueba.csv", index=False)
+    print(res.to_string(index=False))
 
-    filas_cv = []
-    for nombre, pipe in modelos_eval:
-        scores = cross_val_score(pipe, X_train, y_train, groups=groups_train, cv=cv, scoring="average_precision", n_jobs=-1)
-        filas_cv.append(
-            {
-                "Modelo": nombre,
-                "PR_AUC_Media": round(scores.mean(), 4),
-                "PR_AUC_Std": round(scores.std(), 4),
-            }
-        )
-    df_cv = pd.DataFrame(filas_cv).sort_values("PR_AUC_Media", ascending=False)
-    df_cv.to_csv(OUT_TABLES / "tabla_comparativa_cv.csv", index=False)
-    print("Guardada resultados/tabla_comparativa_cv.csv")
-
-    # 2. Entrenar modelo ganador, guardar artefacto y obtener probabilidades
-    ganador = build_pipeline_A(
-        LogisticRegression(C=0.1, class_weight="balanced", max_iter=1000, random_state=RANDOM_STATE),
-        scale_num=True,
-    )
-    oof_probs = cross_val_predict(clone(ganador), X_train, y_train, groups=groups_train, cv=cv, method="predict_proba", n_jobs=-1)[:, 1]
-    t_star, _ = optimizar_umbral(y_train, oof_probs, costo_fn=3.0, costo_fp=1.0)
-
-    ganador.fit(X_train, y_train)
-    joblib.dump({"modelo": ganador, "umbral_optimo": t_star}, OUT_MODELS / "reglog_l2_dia35.joblib")
-    print("Guardado models/reglog_l2_dia35.joblib")
-
-    test_probs = ganador.predict_proba(X_test)[:, 1]
-    test_preds = (test_probs >= t_star).astype(int)
-
-    # 3. Tabla de sensibilidad de costos en prueba (2014J)
+    # 3. Sensibilidad de costos (umbrales elegidos en entrenamiento por 02)
     filas_costos = []
-    for ratio in [2, 3, 4]:
-        t_r, _ = optimizar_umbral(y_train, oof_probs, costo_fn=float(ratio), costo_fp=1.0)
-        preds_r = (test_probs >= t_r).astype(int)
-        tn, fp, fn, tp = confusion_matrix(y_test, preds_r).ravel()
-        costo_mod = ratio * fn + fp
-        costo_todos = len(y_test) - int(y_test.sum())
-        costo_nadie = ratio * int(y_test.sum())
-        filas_costos.append(
-            {
-                "Relacion_Costo": f"{ratio}:1",
-                "Umbral_t": round(t_r, 3),
-                "TP": tp,
-                "FP": fp,
-                "TN": tn,
-                "FN": fn,
-                "Precision": round(precision_score(y_test, preds_r), 4),
-                "Recall": round(recall_score(y_test, preds_r), 4),
-                "F1": round(f1_score(y_test, preds_r), 4),
-                "Costo_Modelo": costo_mod,
-                "Costo_Intervenir_Todos": costo_todos,
-                "Costo_Nadie": costo_nadie,
-                "Ahorro_vs_Todos": costo_todos - costo_mod,
-            }
-        )
+    for r in RELACIONES_SENSIBILIDAD:
+        t_r = sel["umbrales"][f"{r}:1"]
+        pred_r = (prob >= t_r).astype(int)
+        tn_r, fp_r, fn_r, tp_r = confusion_matrix(y_test, pred_r).ravel()
+        c_mod = r * fn_r + fp_r
+        filas_costos.append({
+            "Relacion_Costo": f"{r}:1", "Umbral_t": round(t_r, 3), "TP": tp_r, "FP": fp_r, "TN": tn_r, "FN": fn_r,
+            "Precision": round(precision_score(y_test, pred_r), 4), "Recall": round(recall_score(y_test, pred_r), 4),
+            "F1": round(f1_score(y_test, pred_r), 4), "Costo_Modelo": c_mod, "Costo_Intervenir_Todos": costo_todos,
+            "Costo_Nadie": r * int(y_test.sum()), "Ahorro_vs_Todos": costo_todos - c_mod,
+        })
     pd.DataFrame(filas_costos).to_csv(OUT_TABLES / "tabla_sensibilidad_costos.csv", index=False)
-    print("Guardada resultados/tabla_sensibilidad_costos.csv")
+    print(f"Guardada {OUT_TABLES / 'tabla_sensibilidad_costos.csv'}")
 
-    # 4. Figura 1: Curvas Precision-Recall comparativas en Prueba (2014J)
-    comparar_test = {
-        "RegLog L2 (Ganador)": ganador,
-        "Random Forest": build_pipeline_A(RandomForestClassifier(n_estimators=200, max_depth=10, class_weight="balanced", random_state=RANDOM_STATE, n_jobs=-1), False).fit(X_train, y_train),
-        "KNN (k=15)": build_pipeline_A(KNeighborsClassifier(n_neighbors=15, metric="euclidean"), True).fit(X_train, y_train),
-        "Naive Bayes Gaussiano": build_pipeline_A(GaussianNB(priors=[0.5, 0.5], var_smoothing=1e-5), False).fit(X_train, y_train),
-    }
-
+    # 4. Figura 1: curvas precisión-recall en prueba (ganador y el mejor de cada familia, estrategia A)
+    comparar = {ganador: modelo}
+    for nombre in EXPERIMENTOS:
+        if EXPERIMENTOS[nombre][0] == "A" and familia(nombre) != familia(ganador):
+            comparar[nombre] = construir(nombre, params[nombre]).fit(X_train, y_train)
     plt.figure(figsize=(8, 5.5))
-    for nombre, mod in comparar_test.items():
-        probs = mod.predict_proba(X_test)[:, 1]
-        prec, rec, _ = precision_recall_curve(y_test, probs)
-        ap = average_precision_score(y_test, probs)
-        lw = 2.5 if "Ganador" in nombre else 1.5
-        plt.plot(rec, prec, lw=lw, label=f"{nombre} (PR-AUC = {ap:.4f})")
-
-    # Punto operativo t* = 0.300
-    plt.scatter(
-        [recall_score(y_test, test_preds)],
-        [precision_score(y_test, test_preds)],
-        color="black",
-        zorder=5,
-        s=70,
-        label=f"Punto operativo t*={t_star:.2f} (Rec={recall_score(y_test, test_preds):.2f}, Prec={precision_score(y_test, test_preds):.2f})",
-    )
-    plt.axhline(y_test.mean(), color="gray", linestyle="--", label=f"Línea base sin información ({y_test.mean():.3f})")
-    plt.xlabel("Recall (Sensibilidad)")
+    for nombre, mod in comparar.items():
+        p = prob if nombre == ganador else mod.predict_proba(X_test)[:, 1]
+        prec, rec, _ = precision_recall_curve(y_test, p)
+        etiqueta = f"{nombre}{' (ganador)' if nombre == ganador else ''}: AP = {average_precision_score(y_test, p):.4f}"
+        plt.plot(rec, prec, lw=2.5 if nombre == ganador else 1.5, label=etiqueta)
+    plt.scatter([recall_score(y_test, pred)], [precision_score(y_test, pred)], color="black", zorder=5, s=70,
+                label=f"Punto de operación t* = {t_star:.2f} (recall {recall_score(y_test, pred):.2f}, precisión {precision_score(y_test, pred):.2f})")
+    plt.axhline(y_test.mean(), color="gray", linestyle="--", label=f"Modelo sin información (AP = prevalencia = {y_test.mean():.3f})")
+    plt.xlabel("Recall")
     plt.ylabel("Precisión")
-    plt.title("Curvas Precision-Recall en Cohorte de Prueba (2014J - Día 35)")
-    plt.legend(loc="lower left", fontsize=8.5)
+    plt.title("Curvas precisión-recall en la prueba (2014J, día 35)")
+    plt.legend(loc="lower left", fontsize=8)
     plt.grid(alpha=0.3)
     plt.tight_layout()
     plt.savefig(OUT_FIGS / "01_curva_precision_recall.png", dpi=300)
     plt.close()
 
-    # 5. Figura 2: Costo Operativo vs. Umbral t en Prueba (3:1)
-    umbrales_grid = np.linspace(0.05, 0.95, 181)
-    costos_test_3_1 = []
-    for t in umbrales_grid:
-        preds = (test_probs >= t).astype(int)
-        _, fp, fn, _ = confusion_matrix(y_test, preds).ravel()
-        costos_test_3_1.append(3 * fn + fp)
-
+    # 5. Figura 2: costo en prueba según el umbral (t* se eligió en entrenamiento)
+    costos_t = [costo(y_test, (prob >= t).astype(int)) for t in UMBRALES]
     plt.figure(figsize=(8, 5))
-    plt.plot(umbrales_grid, costos_test_3_1, color="#1f77b4", lw=2.2, label="Costo modelo RegLog L2 (3·FN + FP)")
-    plt.axvline(t_star, color="crimson", linestyle="--", lw=1.8, label=f"Umbral seleccionado OOF (t* = {t_star:.2f} -> Costo = 3,981)")
-    plt.axhline(4888, color="darkorange", linestyle=":", lw=1.8, label="Política trivial: Intervenir a todos (4,888)")
-    plt.axhline(8685, color="gray", linestyle="-.", lw=1.5, label="Política trivial: No intervenir a nadie (8,685)")
-    plt.xlabel("Umbral de decisión (t)")
-    plt.ylabel("Costo operativo total en 2014J")
-    plt.title("Costo Operativo Asimétrico (3:1) según Umbral de Decisión")
+    plt.plot(UMBRALES, costos_t, color="#1f77b4", lw=2.2, label="Costo del modelo en prueba (3·FN + FP)")
+    plt.axvline(t_star, color="crimson", linestyle="--", lw=1.8,
+                label=f"t* elegido fuera de pliegue = {t_star:.2f} (costo {costo(y_test, pred):,.0f})")
+    plt.axhline(costo_todos, color="darkorange", linestyle=":", lw=1.8, label=f"Intervenir a todos ({costo_todos:,})")
+    plt.axhline(costo_nadie, color="gray", linestyle="-.", lw=1.5, label=f"No intervenir a nadie ({costo_nadie:,})")
+    plt.xlabel("Umbral de decisión t")
+    plt.ylabel("Costo total en 2014J")
+    plt.title("Costo asimétrico (3:1) según el umbral")
     plt.legend(loc="upper left", fontsize=8.5)
     plt.grid(alpha=0.3)
     plt.tight_layout()
     plt.savefig(OUT_FIGS / "02_costo_operativo_umbral.png", dpi=300)
     plt.close()
 
-    # 6. Figura 3: Coeficientes del modelo ganador (Top 15 predictores)
-    prep = ganador.named_steps["prep"]
-    clf = ganador.named_steps["clf"]
-    feature_names = prep.get_feature_names_out()
-    feature_names = [f.replace("num__", "").replace("cat__", "") for f in feature_names]
-    coefs = clf.coef_[0]
+    # 6. Figura 3: coeficientes, si el ganador es una regresión logística
+    clf = modelo.named_steps["clf"]
+    if hasattr(clf, "coef_"):
+        df_coef = pd.DataFrame({"Variable": nombres_variables(modelo, ganador), "Coeficiente": clf.coef_[0]})
+        df_coef = df_coef.reindex(df_coef["Coeficiente"].abs().sort_values(ascending=False).index)
+        df_coef.to_csv(OUT_TABLES / "tabla_coeficientes_reglog.csv", index=False)
+        top = df_coef.head(15).sort_values("Coeficiente")
+        plt.figure(figsize=(8.5, 5.5))
+        plt.barh(top["Variable"], top["Coeficiente"], color=["#2b8cbe" if c < 0 else "#e34a33" for c in top["Coeficiente"]])
+        plt.axvline(0, color="black", lw=0.8)
+        plt.xlabel("Coeficiente (log-odds; rojo: más riesgo, azul: menos riesgo)")
+        plt.title(f"15 coeficientes más grandes · {ganador} (C = {clf.C})")
+        plt.grid(axis="x", alpha=0.3)
+        plt.tight_layout()
+        plt.savefig(OUT_FIGS / "03_coeficientes_reglog.png", dpi=300)
+        plt.close()
+    else:
+        print("El ganador no es lineal: no se generan la tabla ni la figura de coeficientes.")
 
-    df_coef = pd.DataFrame({"Variable": feature_names, "Coeficiente": coefs})
-    df_coef["Abs"] = df_coef["Coeficiente"].abs()
-    df_coef = df_coef.sort_values("Abs", ascending=False)
-    df_coef[["Variable", "Coeficiente"]].to_csv(OUT_TABLES / "tabla_coeficientes_reglog.csv", index=False)
-
-    top15 = df_coef.head(15).sort_values("Coeficiente")
-    colores = ["#2b8cbe" if c < 0 else "#e34a33" for c in top15["Coeficiente"]]
-
-    plt.figure(figsize=(8.5, 5.5))
-    plt.barh(top15["Variable"], top15["Coeficiente"], color=colores)
-    plt.axvline(0, color="black", lw=0.8)
-    plt.xlabel("Coeficiente (Log-Odds de riesgo; rojo = aumenta riesgo, azul = protege)")
-    plt.title("Top 15 Predictores al Día 35 - Regresión Logística L2 (C=0.1)")
-    plt.grid(axis="x", alpha=0.3)
-    plt.tight_layout()
-    plt.savefig(OUT_FIGS / "03_coeficientes_reglog.png", dpi=300)
-    plt.close()
-
-    # 7. Figura 4 y Tabla de Auditoría de Equidad
-    audit_df = test_df[SENSITIVE_COLS].copy()
-    audit_df["y_true"] = y_test
-    audit_df["y_pred"] = test_preds
-    recall_global = recall_score(y_test, test_preds)
-
+    # 7. Figura 4 y tabla de equidad: recall (con IC de Wilson), precisión y tasa de falsas alarmas por subgrupo
+    audit = test_df[AUDIT_COLS].fillna("Faltante").assign(y_true=y_test, y_pred=pred)
+    recall_global = recall_score(y_test, pred)
     filas_eq = []
-    fig, axes = plt.subplots(2, 2, figsize=(12, 8.5))
-    axes = axes.ravel()
-
-    for idx, col in enumerate(SENSITIVE_COLS):
-        sub = audit_df.fillna("Faltante").groupby(col, observed=False)
-        nombres_grp, recalls_grp = [], []
-        for grp_name, grp_data in sub:
-            rec_g = recall_score(grp_data["y_true"], grp_data["y_pred"], zero_division=0)
-            nombres_grp.append(str(grp_name))
-            recalls_grp.append(rec_g)
-            filas_eq.append(
-                {
-                    "Atributo": col,
-                    "Subgrupo": str(grp_name),
-                    "Total_Matriculas": len(grp_data),
-                    "En_Riesgo_Y1": int(grp_data["y_true"].sum()),
-                    "Recall": round(rec_g, 4),
-                }
-            )
-
-        ax = axes[idx]
-        ax.barh(nombres_grp, recalls_grp, color="#4c72b0")
+    fig, axes = plt.subplots(2, 3, figsize=(16, 9))
+    for ax, col in zip(axes.ravel(), AUDIT_COLS):
+        nombres, recs, errs = [], [], []
+        for grupo, d in audit.groupby(col, observed=False):
+            tn_g, fp_g, fn_g, tp_g = confusion_matrix(d["y_true"], d["y_pred"], labels=[0, 1]).ravel()
+            rec_g = tp_g / (tp_g + fn_g) if tp_g + fn_g else np.nan
+            inf, sup = wilson(tp_g, tp_g + fn_g)
+            filas_eq.append({
+                "Atributo": col, "Subgrupo": str(grupo), "Total_Matriculas": len(d), "En_Riesgo_Y1": int(tp_g + fn_g),
+                "Recall": round(rec_g, 4), "Recall_IC95_inf": round(inf, 4), "Recall_IC95_sup": round(sup, 4),
+                "Precision": round(tp_g / (tp_g + fp_g), 4) if tp_g + fp_g else np.nan,
+                "Tasa_Falsas_Alarmas": round(fp_g / (fp_g + tn_g), 4) if fp_g + tn_g else np.nan,
+            })
+            nombres.append(str(grupo)); recs.append(rec_g); errs.append([rec_g - inf, sup - rec_g])
+        ax.barh(nombres, recs, xerr=np.array(errs).T, color="#4c72b0", ecolor="black", capsize=2)
         ax.axvline(recall_global, color="crimson", linestyle="--", lw=1.5, label=f"Recall global ({recall_global:.3f})")
         ax.set_xlim(0, 1.0)
-        ax.set_title(f"Recall por subgrupo: {col}")
+        ax.set_title(f"Recall por subgrupo: {col}" + (" (predictor)" if col in CAT_COLS else ""))
         ax.grid(axis="x", alpha=0.3)
-        if idx == 0:
-            ax.legend(fontsize=8.5)
-
+    axes.ravel()[0].legend(fontsize=8.5)
+    axes.ravel()[-1].axis("off")
     plt.tight_layout()
     plt.savefig(OUT_FIGS / "04_auditoria_equidad_recall.png", dpi=300)
     plt.close()
     pd.DataFrame(filas_eq).to_csv(OUT_TABLES / "tabla_auditoria_equidad.csv", index=False)
-    print("Todas las figuras y tablas han sido generadas exitosamente.")
+    print("Todas las tablas y figuras se generaron en resultados/ y figuras/.")
 
 
 if __name__ == "__main__":

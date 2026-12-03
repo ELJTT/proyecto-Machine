@@ -1,29 +1,32 @@
-Atributo,Subgrupo,Total_Matriculas,En_Riesgo_Y1,Recall
-gender,F,3492,1265,0.7391
-gender,M,4291,1630,0.8485
-disability,N,7101,2560,0.7918
-disability,Y,682,335,0.8687
-imd_band,0-10%,687,311,0.8264
-imd_band,10-20,781,342,0.8129
-imd_band,20-30%,823,350,0.82
-imd_band,30-40%,828,311,0.8006
-imd_band,40-50%,795,303,0.7987
-imd_band,50-60%,778,290,0.7862
-imd_band,60-70%,755,263,0.7795
-imd_band,70-80%,730,254,0.7717
-imd_band,80-90%,679,214,0.8318
-imd_band,90-100%,623,178,0.7809
-imd_band,Faltante,304,79,0.7468
-region,East Anglian Region,724,251,0.7928
-region,East Midlands Region,527,181,0.8177
-region,Ireland,367,130,0.7615
-region,London Region,675,260,0.8077
-region,North Region,439,143,0.7343
-region,North Western Region,622,260,0.8462
-region,Scotland,1101,450,0.7667
-region,South East Region,498,165,0.8
-region,South Region,713,231,0.8139
-region,South West Region,578,214,0.8364
-region,Wales,586,259,0.8147
-region,West Midlands Region,526,202,0.8168
-region,Yorkshire Region,427,149,0.7852
+Atributo,Subgrupo,Total_Matriculas,En_Riesgo_Y1,Recall,Recall_IC95_inf,Recall_IC95_sup,Precision,Tasa_Falsas_Alarmas
+gender,F,3492,1265,0.7391,0.7142,0.7626,0.4987,0.4221
+gender,M,4291,1630,0.8485,0.8302,0.8651,0.5136,0.4923
+disability,N,7101,2560,0.7918,0.7756,0.8071,0.4955,0.4545
+disability,Y,682,335,0.8687,0.8283,0.9007,0.6101,0.536
+imd_band,0-10%,687,311,0.8264,0.7804,0.8644,0.5673,0.5213
+imd_band,10-20,781,342,0.8129,0.7681,0.8506,0.5732,0.4715
+imd_band,20-30%,823,350,0.82,0.7763,0.8567,0.5729,0.4524
+imd_band,30-40%,828,311,0.8006,0.7527,0.8413,0.495,0.4913
+imd_band,40-50%,795,303,0.7987,0.7499,0.84,0.5095,0.4736
+imd_band,50-60%,778,290,0.7862,0.7354,0.8295,0.5182,0.4344
+imd_band,60-70%,755,263,0.7795,0.7255,0.8254,0.479,0.4533
+imd_band,70-80%,730,254,0.7717,0.7162,0.819,0.4949,0.4202
+imd_band,80-90%,679,214,0.8318,0.7759,0.8759,0.4541,0.4602
+imd_band,90-100%,623,178,0.7809,0.7146,0.8354,0.4251,0.4225
+imd_band,Faltante,304,79,0.7468,0.6411,0.8297,0.3512,0.4844
+region,East Anglian Region,724,251,0.7928,0.7385,0.8384,0.465,0.4841
+region,East Midlands Region,527,181,0.8177,0.755,0.8671,0.4868,0.4509
+region,Ireland,367,130,0.7615,0.6814,0.8266,0.4829,0.4473
+region,London Region,675,260,0.8077,0.7554,0.851,0.5172,0.4723
+region,North Region,439,143,0.7343,0.6564,0.7998,0.4134,0.5034
+region,North Western Region,622,260,0.8462,0.7973,0.8849,0.5542,0.489
+region,Scotland,1101,450,0.7667,0.7254,0.8034,0.5818,0.381
+region,South East Region,498,165,0.8,0.7325,0.8539,0.4583,0.4685
+region,South Region,713,231,0.8139,0.7587,0.8588,0.4724,0.4357
+region,South West Region,578,214,0.8364,0.781,0.88,0.4958,0.5
+region,Wales,586,259,0.8147,0.7629,0.8573,0.5734,0.4801
+region,West Midlands Region,526,202,0.8168,0.7577,0.8641,0.5015,0.5062
+region,Yorkshire Region,427,149,0.7852,0.7126,0.8436,0.4937,0.4317
+age_band,0-35,5335,2072,0.8403,0.8238,0.8554,0.5083,0.5161
+age_band,35-55,2378,801,0.7079,0.6754,0.7383,0.5031,0.3551
+age_band,55<=,70,22,0.4545,0.2692,0.6534,0.625,0.125
